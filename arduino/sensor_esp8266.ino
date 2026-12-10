@@ -10,7 +10,7 @@
 #define IR_PIN D6
 #define IR_STABLE_TIME_MS 100
 
-const char* WIFI_SSID = "Shreya";
+const char* WIFI_SSID = "iPhone";
 const char* WIFI_PASSWORD = "12345678";
 const char* BACKEND_URL =
   "https://sensor-backend-plxa.onrender.com/api/v1/sensors";
