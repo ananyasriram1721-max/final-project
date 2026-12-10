@@ -11,7 +11,7 @@
 #define IR_STABLE_TIME_MS 100
 
 const char* WIFI_SSID = "Shreya";
-const char* WIFI_PASSWORD = "";
+const char* WIFI_PASSWORD = "12345678";
 const char* BACKEND_URL =
   "https://sensor-backend-plxa.onrender.com/api/v1/sensors";
 
@@ -36,6 +36,7 @@ void connectWiFi() {
 
   Serial.printf("Connecting to WiFi: %s\n", WIFI_SSID);
   WiFi.mode(WIFI_STA);
+  WiFi.setOutputPower(10);
   WiFi.begin(WIFI_SSID, WIFI_PASSWORD);
   lastWifiAttempt = millis();
 }
@@ -94,6 +95,8 @@ void setup() {
   digitalWrite(BUZZER, LOW);
 
   dht.begin();
+  lastSend = millis();
+  delay(3000);
   connectWiFi();
   Serial.println("Sensors and buzzer are active.");
 }
@@ -102,6 +105,8 @@ void setup() {
 // LOOP
 // --------------------------------------------------
 void loop() {
+  ESP.wdtFeed();
+
   if (WiFi.status() == WL_CONNECTED) {
     static bool printedConnected = false;
     if (!printedConnected) {
