@@ -215,7 +215,7 @@ final-project/
 ```bash
 cd backend
 pip install -r requirements.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app:app --reload --port 8000
 ```
 
 ### Frontend
@@ -226,14 +226,28 @@ npm run dev
 ```
 
 ### Arduino
-1. Open `arduino/sensor_esp8266.ino` in Arduino IDE
+
+#### VS Code with PlatformIO
+
+1. Open this repository in VS Code.
+2. Install the recommended **PlatformIO IDE** extension.
+3. Update the WiFi credentials in `arduino/sensor_esp8266.ino`.
+4. Connect the NodeMCU through a USB data cable.
+5. Click **PlatformIO: Upload** from the PlatformIO toolbar.
+6. Open **PlatformIO: Serial Monitor** to view output at 115200 baud.
+
+The board and library configuration is stored in `platformio.ini`.
+
+#### Arduino IDE
+
+1. Open `arduino/sensor_esp8266.ino` in Arduino IDE.
 2. Install libraries:
    - ESP8266WiFi
    - ESP8266HTTPClient
    - DHT sensor library
-3. Update WiFi credentials in the code
+3. Update WiFi credentials in the code.
 4. Select Board: **NodeMCU 1.0 (ESP-12E Module)**
-5. Upload to ESP8266
+5. Upload to ESP8266.
 
 ---
 

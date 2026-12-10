@@ -27,6 +27,7 @@ env/
 .vscode/
 *.swp
 *.swo
+.pio/
 
 # Node.js
 node_modules/
