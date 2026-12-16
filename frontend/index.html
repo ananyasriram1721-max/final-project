@@ -109,10 +109,12 @@
     </main>
 
     <script type="module">
-      const API_ROOT = __SENSOR_API_URL__
-        ? __SENSOR_API_URL__.replace(/\/$/, "")
-        : window.location.origin;
-      const API = `${API_ROOT}/api/v1`;
+      const configuredApiRoot = __SENSOR_API_URL__.replace(/\/$/, "");
+      const API_ROOT =
+        !configuredApiRoot ||
+        configuredApiRoot.includes("final-project-production-57c6.up.railway.app")
+          ? "https://final-project-l5ws-one.vercel.app"
+          : configuredApiRoot;      const API = `${API_ROOT}/api/v1`;
       let readings = [];
 
       async function request(path, options) {
@@ -222,3 +224,4 @@
     </script>
   </body>
 </html>
+

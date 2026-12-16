@@ -108,7 +108,12 @@ async def lifespan(_app: FastAPI):
     yield
 
 
-allowed_origins = ["http://localhost:3000", "http://localhost:5173"]
+allowed_origins = [
+    "http://localhost:3000",
+    "http://localhost:5173",
+    "https://ananyasriram1721-max.github.io",
+    "https://final-project-mauve-ten.vercel.app",
+]
 frontend_url = os.getenv("FRONTEND_URL")
 if frontend_url:
     allowed_origins.extend(
