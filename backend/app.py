@@ -17,7 +17,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
-DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./sensor.db")
+IS_VERCEL = os.getenv("VERCEL") == "1"
+DATABASE_URL = os.getenv(
+    "DATABASE_URL",
+    "sqlite:////tmp/sensor.db" if IS_VERCEL else "sqlite:///./sensor.db",
+)
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace(
         "postgresql://", "postgresql+psycopg2://", 1
