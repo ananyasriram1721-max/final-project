@@ -21,9 +21,9 @@
       header p { margin-bottom: 0; color: #60788a; }
       .status { padding: 7px 12px; border-radius: 999px; background: #dff7e8; color: #16733c; font-weight: 700; }
       .status.error { background: #ffe5e5; color: #a32424; }
-      .grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-bottom: 20px; }
+      .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 14px; margin-bottom: 20px; }
       .card { background: white; border: 1px solid #dce6ed; border-radius: 14px; padding: 20px; box-shadow: 0 8px 24px rgba(31, 61, 84, .07); }
-      .stat strong { display: block; margin-top: 8px; font-size: 1.8rem; color: #176b9c; }
+      .stat strong { display: block; margin-top: 8px; font-size: 1.55rem; color: #176b9c; }
       .stat small { color: #708695; }
       .workspace { display: grid; grid-template-columns: 1.25fr .75fr; gap: 20px; margin-bottom: 20px; }
       form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
@@ -64,7 +64,7 @@
       <header>
         <div>
           <h1>Sensor Dashboard</h1>
-          <p>Temperature, humidity, prediction, and IR detection</p>
+          <p>Live temperature, humidity, motion, obstacle detection, and buzzer status</p>
         </div>
         <span id="status" class="status">Connecting…</span>
       </header>
@@ -73,12 +73,15 @@
         <article class="card stat">Temperature<strong id="latestTemp">—</strong><small>Latest reading</small></article>
         <article class="card stat">Humidity<strong id="latestHumidity">—</strong><small>Latest reading</small></article>
         <article class="card stat">Prediction<strong id="latestPrediction">—</strong><small>Estimated next temperature</small></article>
-        <article class="card stat">IR Sensor<strong id="latestIr">—</strong><small>Current state</small></article>
+        <article class="card stat">IR Obstacle Sensor<strong id="latestIr">—</strong><small>Object in detection range</small></article>
+        <article class="card stat">PIR Motion Sensor<strong id="latestPir">—</strong><small>Movement detection</small></article>
+        <article class="card stat">Buzzer<strong id="latestBuzzer">—</strong><small>Active when IR detects</small></article>
       </section>
 
       <section class="workspace">
         <article class="card">
           <h2>Recent temperature</h2>
+          <p style="margin-bottom:0;color:#708695">Latest 30 readings</p>
           <div id="chart" class="chart"></div>
         </article>
         <article class="card">
@@ -88,6 +91,7 @@
             <label>Humidity (%)<input id="humidity" type="number" min="0" max="100" step="0.1" required /></label>
             <label>Prediction (°C)<input id="prediction" type="number" min="-50" max="100" step="0.1" /></label>
             <label class="check"><input id="irDetected" type="checkbox" /> IR detected</label>
+            <label class="check"><input id="pirDetected" type="checkbox" /> PIR detected</label>
             <button id="submitButton" class="primary" type="submit">Add reading</button>
           </form>
           <p id="message" class="message"></p>
@@ -101,7 +105,7 @@
         </div>
         <div class="table-wrap">
           <table>
-            <thead><tr><th>Time</th><th>Temperature</th><th>Humidity</th><th>Prediction</th><th>IR</th><th></th></tr></thead>
+            <thead><tr><th>Local time</th><th>Temperature</th><th>Humidity</th><th>Prediction</th><th>Obstacle (IR)</th><th>Motion (PIR)</th><th>Buzzer</th><th></th></tr></thead>
             <tbody id="readings"></tbody>
           </table>
         </div>
@@ -114,7 +118,8 @@
         !configuredApiRoot ||
         configuredApiRoot.includes("final-project-production-57c6.up.railway.app")
           ? "https://final-project-l5ws-one.vercel.app"
-          : configuredApiRoot;      const API = `${API_ROOT}/api/v1`;
+          : configuredApiRoot;
+      const API = `${API_ROOT}/api/v1`;
       let readings = [];
 
       async function request(path, options) {
@@ -139,13 +144,30 @@
         element.classList.toggle("error", failed);
       }
 
+      function parseTimestamp(timestamp) {
+        const hasTimezone = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(timestamp);
+        return new Date(hasTimezone ? timestamp : `${timestamp}Z`);
+      }
+
+      function formatTimestamp(timestamp) {
+        return parseTimestamp(timestamp).toLocaleString(undefined, {
+          dateStyle: "medium",
+          timeStyle: "medium"
+        });
+      }
+
       function render() {
         const latest = readings[0];
         document.querySelector("#latestTemp").textContent = latest ? `${latest.temperature.toFixed(1)} °C` : "—";
         document.querySelector("#latestHumidity").textContent = latest ? `${latest.humidity.toFixed(1)} %` : "—";
         document.querySelector("#latestPrediction").textContent =
           latest?.predicted_temperature == null ? "—" : `${latest.predicted_temperature.toFixed(1)} °C`;
-        document.querySelector("#latestIr").textContent = latest ? (latest.ir_detected ? "Detected" : "Clear") : "—";
+        document.querySelector("#latestIr").textContent =
+          latest ? (latest.ir_detected ? "Object detected" : "Clear") : "—";
+        document.querySelector("#latestPir").textContent =
+          latest ? (latest.pir_detected ? "Motion detected" : "No motion") : "—";
+        document.querySelector("#latestBuzzer").textContent =
+          latest ? (latest.ir_detected ? "Ringing" : "Off") : "—";
 
         const chartValues = readings.slice(0, 30).reverse();
         const minimum = chartValues.length ? Math.min(...chartValues.map(item => item.temperature)) : 0;
@@ -158,21 +180,23 @@
         document.querySelector("#readings").innerHTML = readings.length
           ? readings.map(item => `
               <tr>
-                <td>${new Date(item.timestamp).toLocaleString()}</td>
+                <td title="${item.timestamp} UTC">${formatTimestamp(item.timestamp)}</td>
                 <td>${item.temperature.toFixed(1)} °C</td>
                 <td>${item.humidity.toFixed(1)} %</td>
                 <td>${item.predicted_temperature == null ? "—" : `${item.predicted_temperature.toFixed(1)} °C`}</td>
-                <td><span class="badge ${item.ir_detected ? "alert" : ""}">${item.ir_detected ? "Detected" : "Clear"}</span></td>
+                <td><span class="badge ${item.ir_detected ? "alert" : ""}">${item.ir_detected ? "Object detected" : "Clear"}</span></td>
+                <td><span class="badge ${item.pir_detected ? "alert" : ""}">${item.pir_detected ? "Motion" : "No motion"}</span></td>
+                <td><span class="badge ${item.ir_detected ? "alert" : ""}">${item.ir_detected ? "Ringing" : "Off"}</span></td>
                 <td><button class="danger" data-delete="${item.id}" type="button">Delete</button></td>
               </tr>`).join("")
-          : '<tr><td class="empty" colspan="6">No sensor readings yet.</td></tr>';
+          : '<tr><td class="empty" colspan="8">No sensor readings yet.</td></tr>';
       }
 
       async function load() {
         try {
           readings = await request("/sensors");
           render();
-          setStatus(`Live · ${new Date().toLocaleTimeString()}`);
+          setStatus(`Live · Updated ${new Date().toLocaleTimeString()}`);
           document.querySelector("#message").textContent = "";
         } catch (error) {
           setStatus("API unavailable", true);
@@ -193,7 +217,8 @@
               temperature: Number(document.querySelector("#temperature").value),
               humidity: Number(document.querySelector("#humidity").value),
               predicted_temperature: prediction === "" ? null : Number(prediction),
-              ir_detected: document.querySelector("#irDetected").checked
+              ir_detected: document.querySelector("#irDetected").checked,
+              pir_detected: document.querySelector("#pirDetected").checked
             })
           });
           event.target.reset();
@@ -224,4 +249,3 @@
     </script>
   </body>
 </html>
-

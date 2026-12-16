@@ -44,6 +44,7 @@ class SensorData(Base):
     humidity = Column(Float, nullable=False)
     predicted_temperature = Column(Float, nullable=True)
     ir_detected = Column(Boolean, nullable=False, default=False)
+    pir_detected = Column(Boolean, nullable=False, default=False)
     timestamp = Column(
         DateTime(timezone=True),
         nullable=False,
@@ -57,6 +58,7 @@ class SensorDataCreate(BaseModel):
     humidity: float = Field(ge=0, le=100)
     predicted_temperature: float | None = Field(default=None, ge=-50, le=100)
     ir_detected: bool = False
+    pir_detected: bool = False
 
 
 class SensorDataResponse(BaseModel):
@@ -67,6 +69,7 @@ class SensorDataResponse(BaseModel):
     humidity: float
     predicted_temperature: float | None
     ir_detected: bool
+    pir_detected: bool
     timestamp: datetime
 
 
@@ -85,6 +88,10 @@ def initialize_database() -> None:
         "ir_detected": (
             "ALTER TABLE sensor_data "
             "ADD COLUMN ir_detected BOOLEAN NOT NULL DEFAULT 0"
+        ),
+        "pir_detected": (
+            "ALTER TABLE sensor_data "
+            "ADD COLUMN pir_detected BOOLEAN NOT NULL DEFAULT 0"
         ),
     }
 
@@ -184,3 +191,4 @@ def delete_sensor(sensor_id: int, db: Session = Depends(get_db)):
     db.delete(sensor)
     db.commit()
     return None
+
