@@ -3,12 +3,10 @@ import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
-from pathlib import Path
 from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Boolean,
@@ -16,6 +14,8 @@ from sqlalchemy import (
     DateTime,
     Float,
     Integer,
+    LargeBinary,
+    String,
     create_engine,
     inspect,
     text,
@@ -26,12 +26,6 @@ IS_VERCEL = os.getenv("VERCEL") == "1"
 DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "sqlite:////tmp/sensor.db" if IS_VERCEL else "sqlite:///./sensor.db",
-)
-CAMERA_IMAGE_DIR = Path(
-    os.getenv(
-        "CAMERA_IMAGE_DIR",
-        "/tmp/camera_uploads" if IS_VERCEL else "./camera_uploads",
-    )
 )
 CAMERA_UPLOAD_TOKEN = os.getenv("CAMERA_UPLOAD_TOKEN", "")
 MAX_CAMERA_IMAGE_BYTES = 2 * 1024 * 1024
@@ -68,6 +62,20 @@ class SensorData(Base):
     )
 
 
+class CameraCapture(Base):
+    __tablename__ = "camera_captures"
+
+    id = Column(String(36), primary_key=True)
+    image = Column(LargeBinary, nullable=False)
+    size_bytes = Column(Integer, nullable=False)
+    timestamp = Column(
+        DateTime(timezone=True),
+        nullable=False,
+        default=lambda: datetime.now(timezone.utc),
+        index=True,
+    )
+
+
 class SensorDataCreate(BaseModel):
     temperature: float = Field(ge=-50, le=100)
     humidity: float = Field(ge=0, le=100)
@@ -92,6 +100,13 @@ class CameraCaptureResponse(BaseModel):
     capture_id: UUID
     image_url: str
     size_bytes: int
+
+
+class CameraCaptureSummary(BaseModel):
+    capture_id: UUID
+    image_url: str
+    size_bytes: int
+    timestamp: datetime
 
 
 def initialize_database() -> None:
@@ -131,7 +146,6 @@ def get_db():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     initialize_database()
-    CAMERA_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     yield
 
 
@@ -218,7 +232,9 @@ def delete_sensor(sensor_id: int, db: Session = Depends(get_db)):
     response_model=CameraCaptureResponse,
     status_code=status.HTTP_201_CREATED,
 )
-async def upload_camera_capture(request: Request):
+async def upload_camera_capture(
+    request: Request, db: Session = Depends(get_db)
+):
     if not CAMERA_UPLOAD_TOKEN:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -276,10 +292,13 @@ async def upload_camera_capture(request: Request):
         )
 
     capture_id = uuid4()
-    image_path = CAMERA_IMAGE_DIR / f"{capture_id}.jpg"
     try:
-        image_path.write_bytes(image)
-    except OSError as error:
+        db.add(
+            CameraCapture(id=str(capture_id), image=image, size_bytes=image_size)
+        )
+        db.commit()
+    except Exception as error:
+        db.rollback()
         logger.exception("Could not save camera image")
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
@@ -293,9 +312,36 @@ async def upload_camera_capture(request: Request):
     )
 
 
+@app.get(
+    "/api/v1/camera/captures",
+    response_model=list[CameraCaptureSummary],
+)
+def list_camera_captures(
+    limit: int = Query(default=12, ge=1, le=50),
+    db: Session = Depends(get_db),
+):
+    rows = (
+        db.query(
+            CameraCapture.id, CameraCapture.size_bytes, CameraCapture.timestamp
+        )
+        .order_by(CameraCapture.timestamp.desc())
+        .limit(limit)
+        .all()
+    )
+    return [
+        CameraCaptureSummary(
+            capture_id=row.id,
+            image_url=f"/api/v1/camera/captures/{row.id}",
+            size_bytes=row.size_bytes,
+            timestamp=row.timestamp,
+        )
+        for row in rows
+    ]
+
+
 @app.get("/api/v1/camera/captures/{capture_id}")
-def get_camera_capture(capture_id: UUID):
-    image_path = CAMERA_IMAGE_DIR / f"{capture_id}.jpg"
-    if not image_path.is_file():
+def get_camera_capture(capture_id: UUID, db: Session = Depends(get_db)):
+    capture = db.get(CameraCapture, str(capture_id))
+    if capture is None:
         raise HTTPException(status_code=404, detail="Camera capture not found")
-    return FileResponse(image_path, media_type="image/jpeg")
+    return Response(content=capture.image, media_type="image/jpeg")

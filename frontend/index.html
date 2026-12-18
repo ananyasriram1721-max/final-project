@@ -47,6 +47,10 @@
       .badge { padding: 4px 9px; border-radius: 999px; background: #e4f5ec; color: #197343; font-weight: 700; }
       .badge.alert { background: #ffe5e5; color: #ae2929; }
       .empty { text-align: center; color: #708695; padding: 32px; }
+      .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 14px; margin-top: 16px; }
+      .photo { margin: 0; }
+      .photo img { width: 100%; aspect-ratio: 4 / 3; object-fit: cover; border-radius: 10px; background: #e5edf2; }
+      .photo figcaption { margin-top: 6px; font-size: .85rem; color: #60788a; }
       @media (max-width: 800px) {
         .grid { grid-template-columns: 1fr 1fr; }
         .workspace { grid-template-columns: 1fr; }
@@ -96,6 +100,12 @@
           </form>
           <p id="message" class="message"></p>
         </article>
+      </section>
+
+      <section class="card" style="margin-bottom:20px">
+        <h2 style="margin-bottom:0">Motion photos</h2>
+        <p style="margin-bottom:0;color:#708695">Latest captures from the ESP32-CAM</p>
+        <div id="photos" class="photos"></div>
       </section>
 
       <section class="card">
@@ -243,9 +253,31 @@
         }
       });
 
-      document.querySelector("#refreshButton").addEventListener("click", load);
+      async function loadPhotos() {
+        try {
+          const captures = await request("/camera/captures");
+          document.querySelector("#photos").innerHTML = captures.length
+            ? captures.map(item => `
+                <figure class="photo">
+                  <a href="${API_ROOT}${item.image_url}" target="_blank" rel="noopener">
+                    <img src="${API_ROOT}${item.image_url}" alt="Motion capture" loading="lazy" />
+                  </a>
+                  <figcaption>${formatTimestamp(item.timestamp)}</figcaption>
+                </figure>`).join("")
+            : '<p class="empty" style="grid-column:1/-1">No photos yet.</p>';
+        } catch {
+          // Photos are optional; the sensor dashboard keeps working without them.
+        }
+      }
+
+      document.querySelector("#refreshButton").addEventListener("click", () => {
+        load();
+        loadPhotos();
+      });
       load();
+      loadPhotos();
       setInterval(load, 5000);
+      setInterval(loadPhotos, 10000);
     </script>
   </body>
 </html>
