@@ -12,6 +12,8 @@ services:
         value: 3.11.0
       - key: FRONTEND_URL
         sync: false
+      - key: CAMERA_UPLOAD_TOKEN
+        sync: false
 
   # Frontend Static Site
   - type: web

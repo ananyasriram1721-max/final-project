@@ -1,9 +1,14 @@
+import hmac
+import logging
 import os
 from contextlib import asynccontextmanager
 from datetime import datetime, timezone
+from pathlib import Path
+from uuid import UUID, uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import (
     Boolean,
@@ -22,6 +27,16 @@ DATABASE_URL = os.getenv(
     "DATABASE_URL",
     "sqlite:////tmp/sensor.db" if IS_VERCEL else "sqlite:///./sensor.db",
 )
+CAMERA_IMAGE_DIR = Path(
+    os.getenv(
+        "CAMERA_IMAGE_DIR",
+        "/tmp/camera_uploads" if IS_VERCEL else "./camera_uploads",
+    )
+)
+CAMERA_UPLOAD_TOKEN = os.getenv("CAMERA_UPLOAD_TOKEN", "")
+MAX_CAMERA_IMAGE_BYTES = 2 * 1024 * 1024
+logger = logging.getLogger(__name__)
+
 if DATABASE_URL.startswith("postgresql://"):
     DATABASE_URL = DATABASE_URL.replace(
         "postgresql://", "postgresql+psycopg2://", 1
@@ -73,25 +88,29 @@ class SensorDataResponse(BaseModel):
     timestamp: datetime
 
 
+class CameraCaptureResponse(BaseModel):
+    capture_id: UUID
+    image_url: str
+    size_bytes: int
+
+
 def initialize_database() -> None:
     Base.metadata.create_all(bind=engine)
-    if engine.dialect.name != "sqlite":
-        return
-
     existing_columns = {
         column["name"] for column in inspect(engine).get_columns("sensor_data")
     }
+    boolean_default = "0" if engine.dialect.name == "sqlite" else "FALSE"
     migrations = {
         "predicted_temperature": (
             "ALTER TABLE sensor_data ADD COLUMN predicted_temperature FLOAT"
         ),
         "ir_detected": (
             "ALTER TABLE sensor_data "
-            "ADD COLUMN ir_detected BOOLEAN NOT NULL DEFAULT 0"
+            f"ADD COLUMN ir_detected BOOLEAN NOT NULL DEFAULT {boolean_default}"
         ),
         "pir_detected": (
             "ALTER TABLE sensor_data "
-            "ADD COLUMN pir_detected BOOLEAN NOT NULL DEFAULT 0"
+            f"ADD COLUMN pir_detected BOOLEAN NOT NULL DEFAULT {boolean_default}"
         ),
     }
 
@@ -112,6 +131,7 @@ def get_db():
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
     initialize_database()
+    CAMERA_IMAGE_DIR.mkdir(parents=True, exist_ok=True)
     yield
 
 
@@ -192,3 +212,90 @@ def delete_sensor(sensor_id: int, db: Session = Depends(get_db)):
     db.commit()
     return None
 
+
+@app.post(
+    "/api/v1/camera/captures",
+    response_model=CameraCaptureResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def upload_camera_capture(request: Request):
+    if not CAMERA_UPLOAD_TOKEN:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Camera uploads are not configured",
+        )
+    provided_token = request.headers.get("x-camera-token", "")
+    if not hmac.compare_digest(provided_token, CAMERA_UPLOAD_TOKEN):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid camera upload token",
+        )
+
+    content_type = request.headers.get("content-type", "").split(";", 1)[0].strip()
+    if content_type.lower() != "image/jpeg":
+        raise HTTPException(
+            status_code=status.HTTP_415_UNSUPPORTED_MEDIA_TYPE,
+            detail="Content-Type must be image/jpeg",
+        )
+
+    content_length = request.headers.get("content-length")
+    if content_length is not None:
+        try:
+            declared_size = int(content_length)
+        except ValueError as error:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid Content-Length header",
+            ) from error
+        if declared_size > MAX_CAMERA_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Image exceeds the 2 MiB limit",
+            )
+
+    chunks = []
+    image_size = 0
+    async for chunk in request.stream():
+        image_size += len(chunk)
+        if image_size > MAX_CAMERA_IMAGE_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Image exceeds the 2 MiB limit",
+            )
+        chunks.append(chunk)
+
+    image = b"".join(chunks)
+    if (
+        len(image) < 4
+        or not image.startswith(b"\xff\xd8")
+        or not image.endswith(b"\xff\xd9")
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="JPEG start or end marker is missing",
+        )
+
+    capture_id = uuid4()
+    image_path = CAMERA_IMAGE_DIR / f"{capture_id}.jpg"
+    try:
+        image_path.write_bytes(image)
+    except OSError as error:
+        logger.exception("Could not save camera image")
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Could not save camera image",
+        ) from error
+
+    return CameraCaptureResponse(
+        capture_id=capture_id,
+        image_url=f"/api/v1/camera/captures/{capture_id}",
+        size_bytes=image_size,
+    )
+
+
+@app.get("/api/v1/camera/captures/{capture_id}")
+def get_camera_capture(capture_id: UUID):
+    image_path = CAMERA_IMAGE_DIR / f"{capture_id}.jpg"
+    if not image_path.is_file():
+        raise HTTPException(status_code=404, detail="Camera capture not found")
+    return FileResponse(image_path, media_type="image/jpeg")
